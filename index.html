@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>学员刷题</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#172e38;background:white;font:16px/1.6 system-ui,sans-serif}
+main{max-width:650px;margin:auto;padding:18px clamp(14px,4vw,32px) 24px}
+header{display:flex;justify-content:space-between;color:#476371;font-size:14px}
+progress{width:100%;height:6px;accent-color:#127466;display:block;margin:8px 0 15px}
+h1{font-size:21px;line-height:1.45;margin:8px 0 16px;white-space:pre-wrap}
+button{font:inherit;cursor:pointer;border-radius:11px;min-height:48px;width:100%;padding:10px 14px;border:1px solid #cad7db;color:#172e38;background:white}
+#answers{display:grid;gap:9px}
+#answers button{text-align:left;display:flex;gap:12px;align-items:center;white-space:pre-wrap}
+b{display:grid;place-items:center;border-radius:7px;min-width:29px;background:#edf2f4}
+button[aria-pressed=true]{border-color:#127466;color:#085649;background:#e8f6f3}
+button[aria-pressed=true] b,#action,#install{background:#127466;color:white;border-color:#127466}
+#action{margin-top:15px;font-weight:600}
+#action:disabled{background:#e6ebec;color:#586972;border-color:#e6ebec}
+#install{margin-bottom:14px}
+#msg:not(:empty){margin-top:14px;padding:12px 15px;background:#edf4f7;border-radius:11px;white-space:pre-wrap}
+#msg.good{background:#e8f6f3;color:#085649}#msg.bad{background:#fff2e8;color:#88350b}
+main{overflow-wrap:anywhere}
+</style>
+<main>
+<button id="install" hidden>保存刷题组件</button>
+<header><strong id="tag">学员刷题</strong><span id="count"></span></header>
+<progress id="bar" value="0" hidden></progress>
+<h1 id="stem"></h1><div id="answers"></div>
+<div id="msg" role="status">正在连接飞书…</div>
+<button id="action" hidden></button>
+</main>
+<script>
+window.process={env:{NODE_ENV:'production'}}
+const $=id=>document.getElementById(id)
+const msg=$('msg'), action=$('action'), choices=$('answers'), install=$('install')
+function button(text,fn,disabled=false){
+ action.hidden=false;action.textContent=text;action.disabled=disabled;action.onclick=fn
+}
+const delay=ms=>new Promise(done=>setTimeout(done,ms))
+function failure(e){msg.textContent='连接失败，请确认有权查看题库和添加练习记录。'+(e.message||'');button('重新检查',()=>location.reload())}
+async function main(){
+ if(window.parent===window){msg.textContent='请从飞书「学员刷题」页面打开。';return}
+ await new Promise((ok,fail)=>{const lib=document.createElement('script');lib.src='./sdk.js';lib.onload=ok;lib.onerror=()=>fail(Error('插件加载失败，请检查网络。'));document.head.append(lib)})
+ const {bitable,dashboard}=FeishuSDK
+ const base=bitable.base
+ const [q,r]=await Promise.all(['题库','学员练习记录'].map(n=>base.getTableByName(n)))
+ const meta=async t=>Object.fromEntries((await t.getFieldMetaList()).map(f=>[f.name,f]))
+ const [qm,rm]=await Promise.all([meta(q),meta(r)])
+ const question=rm['选择题目'],answer=rm['我的答案']
+ const option=o=>({id:o.id,text:o.name})
+ async function column(n){
+  const f=await q.getFieldByName(n), map=new Map()
+  let pageToken
+  do {
+   const page=await f.getFieldValueListByPage({pageSize:100,pageToken,stringValue:true})
+   page.fieldValues.forEach(v=>map.set(v.recordId,String(v.value)))
+   pageToken=page.hasMore?page.pageToken:undefined
+  }while(pageToken!=null)
+  return map
+ }
+ const [nums,enabled]=await Promise.all(['题号','是否启用'].map(column))
+ const list=Array.from(nums).filter(([id])=>enabled.get(id)==='true').sort((a,b)=>Number(a[1])-Number(b[1]))
+ if(!list.length)throw Error('没有已启用的题目。')
+ if(['Create','Config'].includes(dashboard.state)){
+  install.hidden=false
+  install.onclick=async()=>{install.disabled=true;try{
+   if(!await dashboard.saveConfig({dataConditions:[{tableId:q.id,series:'COUNTA'}],customConfig:{version:1}}))throw Error()
+  }catch{install.disabled=false;install.textContent='保存失败，点此重试'}}
+ }
+ async function show(i){
+  const [id,num]=list[i]
+  action.hidden=true;choices.replaceChildren();msg.className='';msg.textContent='正在读取题目…'
+  $('stem').textContent='';$('count').textContent=(i+1)+' / '+list.length
+  $('bar').max=list.length;$('bar').value=i;$('bar').hidden=false;window.scrollTo(0,0)
+  const next=()=>show((i+1)%list.length).catch(failure)
+  const nextLabel=i+1<list.length?'下一题':'再练一轮'
+  const get=n=>q.getCellString(qm[n].id,id)
+  const [type,title,raw,subject]=await Promise.all(['题型','题干内容','选项内容','科目'].map(get))
+  $('tag').textContent=[subject,type,'第 '+num+' 题'].filter(Boolean).join(' · ')
+  $('stem').textContent=title
+  const match=question.property.options.filter(o=>o.name.split('·')[0].trim()===num)
+  const rows=type==='判断'?[['对','正确'],['错','错误']]:raw.trim().split(/\r?\n/).filter(x=>x.trim()).map(x=>x.trim().match(/^([A-Z])[.．、:：)）\s]+(.+)$/)?.slice(1))
+  const opts=answer.property.options
+  if(!title||!['判断','单选','多选'].includes(type)||match.length!==1||rows.length<2||rows.some(x=>!x||!opts.some(o=>o.name===x[0]))||new Set(rows.map(x=>x[0])).size!==rows.length){
+   msg.textContent='本题配置不完整，请管理员核对题号和选项。';button(nextLabel,next);return
+  }
+  msg.textContent=''
+  const selected=new Set()
+  for(const [key,label] of rows){
+   const b=document.createElement('button'), mark=document.createElement('b')
+   mark.textContent=key;b.append(mark,label);b.dataset.key=key;b.setAttribute('aria-pressed','false')
+   b.onclick=()=>{
+    if(type!=='多选')selected.clear()
+    selected.has(key)?selected.delete(key):selected.add(key)
+    for(const item of choices.children)item.setAttribute('aria-pressed',selected.has(item.dataset.key))
+    action.disabled=!selected.size
+   }
+   choices.append(b)
+  }
+  button('提交答案',async()=>{
+   button('正在保存…',null,true)
+   for(const item of choices.children)item.disabled=true
+   let rec
+   try{
+    rec=await r.addRecord({fields:{[question.id]:option(match[0]),[answer.id]:opts.filter(o=>selected.has(o.name)).map(option)}})
+   }catch{
+    msg.textContent='未能确认保存，请先查看「我的作答」，避免重复提交。'
+    button(nextLabel,next);return
+   }
+   async function result(){
+    button('正在判题…',null,true)
+    try{
+     for(let j=0;j<12;j++){
+      const read=n=>r.getCellString(rm[n].id,rec)
+      const [grade,feedback]=await Promise.all(['判题结果','答案与解析'].map(read))
+      if(grade&&feedback){
+       msg.textContent=feedback.replace(/\s*｜\s*/,'\n解析　')
+       msg.className=grade.includes('正确')?'good':'bad'
+       $('bar').value=i+1;button(nextLabel,next);action.scrollIntoView({block:'nearest'});return
+      }
+      await delay(800)
+     }
+    }catch{}
+    msg.textContent='记录已建立，暂时读不到判题结果。可再查一次或查看「我的作答」。'
+    button('再查结果',result)
+   }
+   await result()
+  },true)
+ }
+ await show(0)
+}
+main().catch(failure)
+</script>
+</html>
