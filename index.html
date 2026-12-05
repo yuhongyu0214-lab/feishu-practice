@@ -24,7 +24,7 @@ button[aria-pressed=true] b,#action,#install{background:#127466;color:white;bord
 main{overflow-wrap:anywhere}
 </style>
 <main>
-<button id="install" hidden>保存刷题组件</button>
+<button id="install" hidden>保存连续刷题</button>
 <header><strong id="tag">学员刷题</strong><span id="count"></span></header>
 <progress id="bar" value="0" hidden></progress>
 <h1 id="stem"></h1><div id="answers"></div>
@@ -66,7 +66,7 @@ async function main(){
  if(['Create','Config'].includes(dashboard.state)){
   install.hidden=false
   install.onclick=async()=>{install.disabled=true;try{
-   if(!await dashboard.saveConfig({dataConditions:[{tableId:q.id,series:'COUNTA'}],customConfig:{version:1}}))throw Error()
+   if(!await dashboard.saveConfig({dataConditions:[],customConfig:{version:1}}))throw Error()
   }catch{install.disabled=false;install.textContent='保存失败，点此重试'}}
  }
  async function show(i){
